@@ -77,8 +77,7 @@
 
     - name: Check if server creation returned a status resource
       set_fact:
-        server_creation_status_url: "{{ create_server_response.json.statusResource | default('') }}"
-      when: create_server_response.json.statusResource is defined
+        server_creation_status_url: "{{ (create_server_response.json | default({})).statusResource | default('') }}"
 
     - name: Wait for server creation to complete
       uri:
@@ -91,6 +90,7 @@
           Content-Type: "application/json"
           X-Agent-Type: "SAE UI/{{ array_ip }}"
         validate_certs: "{{ validate_certs }}"
+        status_code: [200, 404]
       register: server_creation_status
       until: (server_creation_status.status == 404) or  (server_creation_status.json is defined and server_creation_status.json.data is defined and server_creation_status.json.data | length > 0 and server_creation_status.json.data[0].progress is defined and server_creation_status.json.data[0].progress == "completed") or (server_creation_status.json is defined and server_creation_status.json.progress is defined and server_creation_status.json.progress == "completed")
       retries: "{{ (max_wait_time / check_interval) | int }}"
