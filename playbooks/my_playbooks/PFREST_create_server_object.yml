@@ -102,9 +102,20 @@
       debug:
         msg:
           - "Server creation task completed"
-          - "Status: {{ server_creation_status.json.data[0].status | default('immediate') }}"
-          - "Progress: {{ server_creation_status.json.data[0].progress | default('completed') }}"
+          - "Status: {{ server_creation_status.json.status | default(server_creation_status.json.data[0].status | default('immediate')) }}"
+          - "Progress: {{ server_creation_status.json.progress | default(server_creation_status.json.data[0].progress | default('completed')) }}"
       when: server_creation_status_url != ""
+
+    - name: Fail if server creation reported an array-side error
+      ansible.builtin.fail:
+        msg: >-
+          Server creation failed on {{ array_ip }} for '{{ server_nickname }}':
+          {{ server_creation_status.json.errorMessage | default('unknown error') }}
+          (SSB {{ server_creation_status.json.errorCode.SSB1 | default('?') }}/{{ server_creation_status.json.errorCode.SSB2 | default('?') }})
+      when:
+        - server_creation_status_url != ""
+        - server_creation_status.json is defined
+        - server_creation_status.json.status | default('') == 'error'
 
     - name: Display server creation result
       debug:
@@ -229,10 +240,23 @@
       debug:
         msg:
           - "Path configuration task completed for IQN: {{ item.item.item }}"
-          - "Status: {{ item.json.data[0].status | default('immediate') }}"
-          - "Progress: {{ item.json.data[0].progress | default('completed') }}"
+          - "Status: {{ item.json.status | default(item.json.data[0].status | default('immediate')) }}"
+          - "Progress: {{ item.json.progress | default(item.json.data[0].progress | default('completed')) }}"
       loop: "{{ path_status.results | default([]) }}"
       when: path_status is defined and path_status.results is defined
+
+    - name: Fail if a path configuration reported an array-side error
+      ansible.builtin.fail:
+        msg: >-
+          Path configuration failed on {{ array_ip }} for {{ item.item.item }}:
+          {{ item.json.errorMessage | default('unknown error') }}
+          (SSB {{ item.json.errorCode.SSB1 | default('?') }}/{{ item.json.errorCode.SSB2 | default('?') }})
+      loop: "{{ path_status.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.item | default('path') }}"
+      when:
+        - item.json is defined
+        - item.json.status | default('') == 'error'
 
 
     - name: Wait for system to stabilize
