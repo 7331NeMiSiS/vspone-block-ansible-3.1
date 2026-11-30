@@ -34,10 +34,12 @@
         state: absent
         spec:
           copy_group_name: "{{ copy_group_name }}"
+          copy_pair_name: "{{ copy_pair_name }}"
           primary_volume_id: "{{ tsi_ldev_id | int }}"
           should_delete_svol: true
       register: gad_delete
-      failed_when: false
+      # "does not exist" is fine (no pair); anything else must stop the cleanup
+      failed_when: gad_delete is failed and 'does not exist' not in (gad_delete.msg | default(''))
 
     - name: Find leftover copies of the volume on DC2 (e.g. from a failed GAD create)
       hitachivantara.vspone_block.vsp.hv_ldev_facts:
@@ -103,9 +105,22 @@
           ldev_id: "{{ tsi_ldev_id | int }}"
           force: true
 
+    - name: Check the volume is really gone
+      hitachivantara.vspone_block.vsp.hv_ldev_facts:
+        connection_info: "{{ connection_info }}"
+        spec:
+          name: "{{ volume_name }}"
+      register: after_cleanup
+
+    - name: Stop if anything is left
+      ansible.builtin.assert:
+        that: after_cleanup.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list | length == 0
+        fail_msg: "{{ volume_name }} still exists on DC1 - check the GAD pair and snapshots."
+        quiet: true
+
     - name: Result
       ansible.builtin.debug:
         msg:
-          - "GAD pair  : {{ 'deleted' if gad_delete is changed else 'none or already gone' }}"
+          - "GAD pair  : {{ 'deleted (S-VOL on DC2 removed)' if gad_delete is changed else 'none' }}"
           - "Snapshots : {{ snaps.ansible_facts.snapshots | default([]) | length }} deleted"
           - "Volume    : {{ volume_name }} (LDEV {{ tsi_ldev_id }}) deleted"
