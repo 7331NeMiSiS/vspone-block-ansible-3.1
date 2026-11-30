@@ -35,6 +35,8 @@
           secondary_pool_id: "{{ secondary_pool_id }}"
           quorum_disk_id: "{{ quorum_disk_id }}"
           path_group_id: "{{ gad_path_group_id }}"
+          # P-VOL uses dedupe+compression: the array refuses the pair (SSB D004-FC24) unless this is set
+          is_data_reduction_force_copy: true
           set_alua_mode: true
           primary_resource_group_name: "meta_resource"
           primary_hostgroups: "{{ dc1_hostgroups }}"
