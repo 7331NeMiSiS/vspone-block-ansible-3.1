@@ -44,10 +44,14 @@
 
     - name: Pick the latest snapshot
       ansible.builtin.set_fact:
-        latest_snap: >-
-          {{ snaps.ansible_facts.snapshots | default([])
-             | rejectattr('split_time', 'none') | sort(attribute='split_time')
-             | last | default({}) }}
+        latest_snap: "{{ (dated | sort(attribute='split_time') | last) if dated | length > 0 else (snap_list | last | default({})) }}"
+      vars:
+        snap_list: "{{ snaps.ansible_facts.snapshots | default([]) }}"
+        dated: "{{ snap_list | selectattr('split_time', 'defined') | selectattr('split_time') | list }}"
+
+    - name: Snapshot chosen for restore
+      ansible.builtin.debug:
+        msg: "{{ snaps.ansible_facts.snapshots | default([]) | length }} snapshot(s) found; latest MU {{ latest_snap.mirror_unit_number | default('none') }}"
 
     - name: Restore {{ volume_name }} from the latest snapshot
       hitachivantara.vspone_block.vsp.hv_snapshot:
