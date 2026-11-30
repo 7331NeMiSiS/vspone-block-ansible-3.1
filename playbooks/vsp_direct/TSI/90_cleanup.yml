@@ -46,6 +46,17 @@
           name: "{{ volume_name }}"
       register: dc2_left
 
+    - name: Release the GAD reserve on leftover DC2 copies
+      hitachivantara.vspone_block.vsp.hv_ldev:
+        connection_info: "{{ secondary_connection_info }}"
+        state: assign_virtual_ldev
+        spec:
+          ldev_id: "{{ item.ldev_id | int }}"
+          vldev_id: -1
+      loop: "{{ dc2_left.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list }}"
+      loop_control: { label: "DC2 LDEV {{ item.ldev_id }}" }
+      failed_when: false
+
     - name: Delete leftover DC2 copies
       hitachivantara.vspone_block.vsp.hv_ldev:
         connection_info: "{{ secondary_connection_info }}"

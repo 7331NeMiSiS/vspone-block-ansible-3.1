@@ -18,9 +18,63 @@
         dc1_hostgroups: "{{ (dc1_hostgroups | default([])) + [{'name': dc1_fc_host, 'port': item, 'enable_preferred_path': true}] }}"
       loop: "{{ dc1_port_ids }}"
 
-    - name: Build DC2 host group list
+    # ---- Pre-stage the S-VOL on DC2 (a GAD S-VOL is not a plain volume) ----
+    # Array rule (GAD guide, SSB D004/FC24): the S-VOL needs the GAD reserve
+    # attribute, must sit in the DC2 virtual storage machine (resource group)
+    # and must be mapped to its host group BEFORE the pair is created.
+    - name: Is there already an S-VOL for {{ volume_name }} on DC2?
+      hitachivantara.vspone_block.vsp.hv_ldev_facts:
+        connection_info: "{{ secondary_connection_info }}"
+        spec:
+          name: "{{ volume_name }}"
+      register: dc2_existing
+
+    - name: Create the S-VOL on DC2 (same size and data reduction as the P-VOL)
+      hitachivantara.vspone_block.vsp.hv_ldev:
+        connection_info: "{{ secondary_connection_info }}"
+        state: present
+        spec:
+          pool_id: "{{ secondary_pool_id }}"
+          size: "{{ tsi_volume.total_capacity_in_mb | int }}MB"
+          name: "{{ volume_name }}"
+          capacity_saving: "compression_deduplication"
+          data_reduction_share: true
+      register: svol_created
+      when: dc2_existing.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list | length == 0
+
+    - name: Remember the S-VOL
       ansible.builtin.set_fact:
-        dc2_hostgroups: "{{ (dc2_hostgroups | default([])) + [{'name': dc2_fc_host, 'port': item, 'enable_preferred_path': true}] }}"
+        svol: "{{ svol_created.volume if svol_created is changed else (dc2_existing.ansible_facts.volumes | selectattr('name', 'equalto', volume_name) | sort(attribute='ldev_id') | first) }}"
+
+    - name: Move the S-VOL into the DC2 virtual storage machine (resource group {{ gad_dc2_resource_group_id }})
+      hitachivantara.vspone_block.vsp.hv_resource_group:
+        connection_info: "{{ secondary_connection_info }}"
+        state: present
+        spec:
+          state: add_resource
+          id: "{{ gad_dc2_resource_group_id }}"
+          ldevs: ["{{ svol.ldev_id }}"]
+      when: (svol.resource_group_id | default(0) | int) != (gad_dc2_resource_group_id | int)
+
+    - name: Set the GAD reserve attribute on the S-VOL
+      hitachivantara.vspone_block.vsp.hv_ldev:
+        connection_info: "{{ secondary_connection_info }}"
+        state: assign_virtual_ldev
+        spec:
+          ldev_id: "{{ svol.ldev_id | int }}"
+          vldev_id: 65535
+      when: (svol.virtual_ldev_id | default(-1) | int) != 65535
+
+    - name: Map the S-VOL to {{ dc2_fc_host }} on DC2
+      hitachivantara.vspone_block.vsp.hv_hg:
+        connection_info: "{{ secondary_connection_info }}"
+        state: present
+        spec:
+          state: present_ldev
+          name: "{{ dc2_fc_host }}"
+          port: "{{ item }}"
+          ldevs:
+            - "{{ svol.ldev_id | int }}"
       loop: "{{ dc2_port_ids }}"
 
     - name: Create GAD pair {{ copy_pair_name }}
@@ -40,7 +94,7 @@
           set_alua_mode: true
           primary_resource_group_name: "meta_resource"
           primary_hostgroups: "{{ dc1_hostgroups }}"
-          secondary_hostgroups: "{{ dc2_hostgroups }}"
+          provisioned_secondary_volume_id: "{{ svol.ldev_id }}"
       register: gad
 
     - name: Read the pair state from both arrays

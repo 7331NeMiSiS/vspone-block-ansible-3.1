@@ -31,6 +31,7 @@ dc2_fc_host: "Madrid"            # DC2 host group in the GAD VSM (RG 3, virtual 
 dc2_port_ids: ["CL1-B", "CL2-B"]
 quorum_disk_id: 1
 gad_path_group_id: 1                 # remote path group DC1 <-> DC2 (groups 1 and 10 exist; 0 does not)
+gad_dc2_resource_group_id: 3          # DC2 RG "rainier_VSM_RH20MH2_841381" (virtual SN 841381)
 
 # ---- Connections (built from the AAP credential) ----
 connection_info:
