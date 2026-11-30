@@ -26,7 +26,9 @@
     tsi_ldev_id: "{{ (tsi_matches | first | default({})).ldev_id | default(-1) | int }}"
   vars:
     tsi_source: "{{ tsi_lookup_name if (tsi_lookup_name is defined and tsi_lookup_name is not skipped) else tsi_lookup_id }}"
-    tsi_matches: "{{ tsi_source.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list }}"
+    # Snapshot S-VOLs created with auto-split carry the same name; the tenant
+    # volume is the oldest one, so take the lowest LDEV ID.
+    tsi_matches: "{{ tsi_source.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | sort(attribute='ldev_id') | list }}"
 
 - name: Stop if the volume must exist but does not
   ansible.builtin.assert:

@@ -56,6 +56,16 @@
       loop: "{{ snaps.ansible_facts.snapshots | default([]) }}"
       loop_control: { label: "MU {{ item.mirror_unit_number }}" }
 
+    - name: Delete the snapshot S-VOLs that auto-split created
+      hitachivantara.vspone_block.vsp.hv_ldev:
+        connection_info: "{{ connection_info }}"
+        state: absent
+        spec:
+          ldev_id: "{{ item | int }}"
+          force: true
+      loop: "{{ snaps.ansible_facts.snapshots | default([]) | map(attribute='secondary_volume_id') | select('defined') | map('int') | select('ge', 0) | reject('equalto', tsi_ldev_id | int) | list }}"
+      failed_when: false
+
     - name: Delete the P-VOL (also unmaps it from host groups)
       hitachivantara.vspone_block.vsp.hv_ldev:
         connection_info: "{{ connection_info }}"
