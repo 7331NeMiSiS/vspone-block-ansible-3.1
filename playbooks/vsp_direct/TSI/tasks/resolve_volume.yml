@@ -1,12 +1,23 @@
 ---
-# Finds the tenant volume by name, so no LDEV ID is ever copied by hand.
+# Finds the tenant volume, so no LDEV ID is ever copied by hand.
+# Fast path: inside the AAP workflow, 20_provision.yml passes tsi_ldev_id
+# as tsi_passed_ldev_id (set_stats), so later steps read that one LDEV instead of searching by name.
 # Sets: tsi_found (bool), tsi_volume (dict), tsi_ldev_id (int, -1 if absent)
-- name: Look up volume {{ volume_name }} by name
+- name: Read the LDEV passed by the workflow
+  hitachivantara.vspone_block.vsp.hv_ldev_facts:
+    connection_info: "{{ connection_info }}"
+    spec:
+      ldev_id: "{{ tsi_passed_ldev_id | int }}"
+  register: tsi_lookup_id
+  when: tsi_passed_ldev_id is defined and tsi_passed_ldev_id | int >= 0
+
+- name: Look up volume by name {{ volume_name }}
   hitachivantara.vspone_block.vsp.hv_ldev_facts:
     connection_info: "{{ connection_info }}"
     spec:
       name: "{{ volume_name }}"
-  register: tsi_lookup
+  register: tsi_lookup_name
+  when: tsi_lookup_id is skipped or tsi_lookup_id.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list | length == 0
 
 - name: Remember the volume
   ansible.builtin.set_fact:
@@ -14,7 +25,8 @@
     tsi_volume: "{{ tsi_matches | first | default({}) }}"
     tsi_ldev_id: "{{ (tsi_matches | first | default({})).ldev_id | default(-1) | int }}"
   vars:
-    tsi_matches: "{{ tsi_lookup.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list }}"
+    tsi_source: "{{ tsi_lookup_name if (tsi_lookup_name is defined and tsi_lookup_name is not skipped) else tsi_lookup_id }}"
+    tsi_matches: "{{ tsi_source.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list }}"
 
 - name: Stop if the volume must exist but does not
   ansible.builtin.assert:

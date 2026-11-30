@@ -1,0 +1,4 @@
+---
+collections:
+  - name: hitachivantara.vspone_block
+    version: "4.9.2"

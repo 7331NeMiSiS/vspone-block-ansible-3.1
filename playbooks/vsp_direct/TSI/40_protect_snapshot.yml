@@ -26,11 +26,12 @@
     - name: Take a snapshot (create and split in one step)
       hitachivantara.vspone_block.vsp.hv_snapshot:
         connection_info: "{{ connection_info }}"
-        state: split
+        state: present
         spec:
           primary_volume_id: "{{ tsi_ldev_id | int }}"
           pool_id: "{{ snapshot_pool_id }}"
           snapshot_group_name: "{{ snapshot_group_name }}"
+          auto_split: true
       register: snap
       when: snapshot_action == 'snapshot'
 

@@ -22,12 +22,12 @@ copy_pair_name: "{{ tenant | upper }}-PAIR"
 # ---- DC1 (primary) ----
 dc1_pool_id: 0
 snapshot_pool_id: 0
-dc1_fc_host: "DC1-PROD-ESXi-100"
+dc1_fc_host: "DC1-Prod-ESXi100"
 dc1_port_ids: ["CL1-A", "CL2-A"]
 
 # ---- DC2 (secondary) ----
 secondary_pool_id: 0
-dc2_fc_host: "DC2-PROD-ESXi-28"
+dc2_fc_host: "GADPOC-ESXi28"
 dc2_port_ids: ["CL3-A", "CL4-A"]
 quorum_disk_id: 1
 

@@ -60,7 +60,7 @@
           - "Volume      : {{ v.name }} (LDEV {{ v.ldev_id }} / {{ v.ldev_id_hex | default('') }})"
           - "Capacity    : {{ v.total_capacity }} in pool {{ v.pool_id }}"
           - "Saving      : {{ v.deduplication_compression_mode | default('n/a') }}"
-          - "Paths       : {{ v.ports | default([]) | map(attribute='port_id') | join(', ') }}"
+          - "Paths       : {{ v.num_of_ports | default(dc1_port_ids | length) }} ({{ dc1_port_ids | join(', ') }} to {{ dc1_fc_host }})"
           - "NAA         : {{ v.canonical_name | default('n/a') }}"
           - "Action      : {{ 'created' if created is changed else 'already present, nothing to do' }}"
       vars:
@@ -71,4 +71,4 @@
         data:
           tenant: "{{ tenant }}"
           ticket: "{{ ticket }}"
-          tsi_ldev_id: "{{ tsi_ldev_id | int }}"
+          tsi_passed_ldev_id: "{{ tsi_ldev_id | int }}"

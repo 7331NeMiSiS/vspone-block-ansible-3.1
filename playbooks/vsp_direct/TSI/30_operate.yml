@@ -22,11 +22,18 @@
           size: "{{ expanded_size }}"
       register: expanded
 
+    - name: Read the size back from the array
+      hitachivantara.vspone_block.vsp.hv_ldev_facts:
+        connection_info: "{{ connection_info }}"
+        spec:
+          ldev_id: "{{ tsi_ldev_id | int }}"
+      register: after
+
     - name: Result
       ansible.builtin.debug:
         msg:
           - "Ticket  : {{ ticket }}"
           - "Volume  : {{ volume_name }} (LDEV {{ tsi_ldev_id }})"
           - "Before  : {{ tsi_volume.total_capacity }}"
-          - "After   : {{ expanded.volume.total_capacity | default(tsi_volume.total_capacity) }}"
+          - "After   : {{ (after.ansible_facts.volumes | first).total_capacity }}"
           - "Action  : {{ 'expanded online, host stays connected' if expanded is changed else 'already at target size, nothing to do' }}"
