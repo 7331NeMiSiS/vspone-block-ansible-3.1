@@ -27,9 +27,10 @@ dc1_port_ids: ["CL1-A", "CL2-A"]
 
 # ---- DC2 (secondary) ----
 secondary_pool_id: 0
-dc2_fc_host: "GADPOC-ESXi28"
-dc2_port_ids: ["CL3-A", "CL4-A"]
+dc2_fc_host: "Madrid"            # DC2 host group in the GAD VSM (RG 3, virtual SN 841381)
+dc2_port_ids: ["CL1-B", "CL2-B"]
 quorum_disk_id: 1
+gad_path_group_id: 1                 # remote path group DC1 <-> DC2 (groups 1 and 10 exist; 0 does not)
 
 # ---- Connections (built from the AAP credential) ----
 connection_info:

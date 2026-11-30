@@ -34,6 +34,7 @@
           primary_volume_id: "{{ tsi_ldev_id | int }}"
           secondary_pool_id: "{{ secondary_pool_id }}"
           quorum_disk_id: "{{ quorum_disk_id }}"
+          path_group_id: "{{ gad_path_group_id }}"
           set_alua_mode: true
           primary_resource_group_name: "meta_resource"
           primary_hostgroups: "{{ dc1_hostgroups }}"

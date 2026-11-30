@@ -39,6 +39,24 @@
       register: gad_delete
       failed_when: false
 
+    - name: Find leftover copies of the volume on DC2 (e.g. from a failed GAD create)
+      hitachivantara.vspone_block.vsp.hv_ldev_facts:
+        connection_info: "{{ secondary_connection_info }}"
+        spec:
+          name: "{{ volume_name }}"
+      register: dc2_left
+
+    - name: Delete leftover DC2 copies
+      hitachivantara.vspone_block.vsp.hv_ldev:
+        connection_info: "{{ secondary_connection_info }}"
+        state: absent
+        spec:
+          ldev_id: "{{ item.ldev_id | int }}"
+          force: true
+      loop: "{{ dc2_left.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list }}"
+      loop_control: { label: "DC2 LDEV {{ item.ldev_id }}" }
+      failed_when: false
+
     - name: List snapshots
       hitachivantara.vspone_block.vsp.hv_snapshot_facts:
         connection_info: "{{ connection_info }}"
