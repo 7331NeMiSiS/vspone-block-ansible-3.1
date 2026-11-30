@@ -1,7 +1,9 @@
 ---
 # ###################################################################
 # T-Systems Iberia demo - shared variables.
-# Credentials and array addresses come from ../EU/vault/storage_vars.yml.
+# Array addresses and logins are NOT in Git: the AAP credential
+# "TSI VSP One Block arrays" injects storage_address, vault_storage_*,
+# secondary_storage_address and vault_secondary_storage_* as extra vars.
 # Anything here can be overridden by an AAP survey or extra var.
 # ###################################################################
 
@@ -29,7 +31,7 @@ dc2_fc_host: "DC2-PROD-ESXi-28"
 dc2_port_ids: ["CL3-A", "CL4-A"]
 quorum_disk_id: 1
 
-# ---- Connections (built from the vault) ----
+# ---- Connections (built from the AAP credential) ----
 connection_info:
   address: "{{ storage_address }}"
   username: "{{ vault_storage_username }}"

@@ -3,7 +3,7 @@
 Discover > Provision > Operate > Protect > Observe > Automate at Scale.
 All playbooks act on one tenant (`tenant`, default `AYTO-DEMO`). The volume is found by name, so there is no LDEV ID to copy by hand.
 
-Credentials: reuses `../EU/vault/storage_vars.yml` (attach the same vault credential in AAP).
+Credentials: nothing in Git. Attach the AAP credential `TSI VSP One Block arrays` (custom type) to every template; it injects the array addresses and logins. Running outside AAP: pass them with `-e @my_local_secrets.yml`.
 
 | Act | Playbook | Survey / extra vars |
 |---|---|---|

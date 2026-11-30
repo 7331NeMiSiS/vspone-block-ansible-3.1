@@ -10,7 +10,6 @@
   hosts: localhost
   gather_facts: false
   vars_files:
-    - ../EU/vault/storage_vars.yml
     - vars/tsi_vars.yml
   vars:
     snapshot_action: "snapshot"

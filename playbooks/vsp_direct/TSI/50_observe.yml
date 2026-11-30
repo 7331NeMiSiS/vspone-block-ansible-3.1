@@ -10,18 +10,21 @@
   hosts: localhost
   gather_facts: false
   vars_files:
-    - ../EU/vault/storage_vars.yml
     - vars/tsi_vars.yml
   vars:
+    # Loop over site names only, so a failed task never prints credentials.
     arrays:
-      - { site: "DC1", conn: "{{ connection_info }}" }
-      - { site: "DC2", conn: "{{ secondary_connection_info }}" }
+      - { site: "DC1" }
+      - { site: "DC2" }
+    conn_by_site:
+      DC1: "{{ connection_info }}"
+      DC2: "{{ secondary_connection_info }}"
     warn_pct: 70
     crit_pct: 85
   tasks:
     - name: Pool facts
       hitachivantara.vspone_block.vsp.hv_storagepool_facts:
-        connection_info: "{{ item.conn }}"
+        connection_info: "{{ conn_by_site[item.site] }}"
       loop: "{{ arrays }}"
       loop_control: { label: "{{ item.site }}" }
       register: pools
