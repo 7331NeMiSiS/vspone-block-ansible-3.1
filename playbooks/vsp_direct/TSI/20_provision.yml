@@ -1,0 +1,75 @@
+---
+# ###################################################################
+# Act 2 - Provision
+# "A new workload needs block storage."
+# Requirement (survey) -> volume with dedupe+compression -> mapped
+# to the host on both paths -> verified.
+# Idempotent: rerun with the same tenant changes nothing.
+# ###################################################################
+- name: Provision storage for {{ tenant }}
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../EU/vault/storage_vars.yml
+    - vars/tsi_vars.yml
+  tasks:
+    - name: Does the tenant already have its volume?
+      ansible.builtin.include_tasks: tasks/resolve_volume.yml
+      vars:
+        tsi_volume_required: false
+
+    - name: Create {{ volume_name }} ({{ volume_size }}) in pool {{ dc1_pool_id }}
+      hitachivantara.vspone_block.vsp.hv_ldev:
+        connection_info: "{{ connection_info }}"
+        state: present
+        spec:
+          pool_id: "{{ dc1_pool_id }}"
+          size: "{{ volume_size }}"
+          name: "{{ volume_name }}"
+          capacity_saving: "compression_deduplication"
+          data_reduction_share: true
+      register: created
+      when: not tsi_found | bool
+
+    - name: Use the new or existing LDEV ID
+      ansible.builtin.set_fact:
+        tsi_ldev_id: "{{ created.volume.ldev_id if created is changed else tsi_ldev_id }}"
+
+    - name: Map to {{ dc1_fc_host }} on each port
+      hitachivantara.vspone_block.vsp.hv_hg:
+        connection_info: "{{ connection_info }}"
+        state: present
+        spec:
+          state: present_ldev
+          name: "{{ dc1_fc_host }}"
+          port_id: "{{ item }}"
+          ldevs:
+            - "{{ tsi_ldev_id | int }}"
+      loop: "{{ dc1_port_ids }}"
+
+    - name: Verify on the array
+      hitachivantara.vspone_block.vsp.hv_ldev_facts:
+        connection_info: "{{ connection_info }}"
+        spec:
+          ldev_id: "{{ tsi_ldev_id | int }}"
+      register: verify
+
+    - name: Result
+      ansible.builtin.debug:
+        msg:
+          - "Ticket      : {{ ticket }}"
+          - "Volume      : {{ v.name }} (LDEV {{ v.ldev_id }} / {{ v.ldev_id_hex | default('') }})"
+          - "Capacity    : {{ v.total_capacity }} in pool {{ v.pool_id }}"
+          - "Saving      : {{ v.deduplication_compression_mode | default('n/a') }}"
+          - "Paths       : {{ v.ports | default([]) | map(attribute='port_id') | join(', ') }}"
+          - "NAA         : {{ v.canonical_name | default('n/a') }}"
+          - "Action      : {{ 'created' if created is changed else 'already present, nothing to do' }}"
+      vars:
+        v: "{{ verify.ansible_facts.volumes | first }}"
+
+    - name: Pass the volume to the next workflow step
+      ansible.builtin.set_stats:
+        data:
+          tenant: "{{ tenant }}"
+          ticket: "{{ ticket }}"
+          tsi_ldev_id: "{{ tsi_ldev_id | int }}"

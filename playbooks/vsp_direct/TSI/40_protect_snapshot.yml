@@ -1,0 +1,81 @@
+---
+# ###################################################################
+# Act 4a - Protect: Thin Image snapshot
+# snapshot_action (survey):
+#   snapshot - take a point-in-time copy before a change
+#   restore  - roll the volume back to the latest snapshot
+#   list     - show snapshots for the volume
+# ###################################################################
+- name: Snapshot protection for {{ tenant }}
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../EU/vault/storage_vars.yml
+    - vars/tsi_vars.yml
+  vars:
+    snapshot_action: "snapshot"
+  tasks:
+    - name: Check the action
+      ansible.builtin.assert:
+        that: snapshot_action in ['snapshot', 'restore', 'list']
+        fail_msg: "snapshot_action must be snapshot, restore or list"
+        quiet: true
+
+    - name: Find the tenant volume
+      ansible.builtin.include_tasks: tasks/resolve_volume.yml
+
+    - name: Take a snapshot (create and split in one step)
+      hitachivantara.vspone_block.vsp.hv_snapshot:
+        connection_info: "{{ connection_info }}"
+        state: split
+        spec:
+          primary_volume_id: "{{ tsi_ldev_id | int }}"
+          pool_id: "{{ snapshot_pool_id }}"
+          snapshot_group_name: "{{ snapshot_group_name }}"
+      register: snap
+      when: snapshot_action == 'snapshot'
+
+    - name: Current snapshots of {{ volume_name }}
+      hitachivantara.vspone_block.vsp.hv_snapshot_facts:
+        connection_info: "{{ connection_info }}"
+        spec:
+          primary_volume_id: "{{ tsi_ldev_id | int }}"
+      register: snaps
+
+    - name: Pick the latest snapshot
+      ansible.builtin.set_fact:
+        latest_snap: >-
+          {{ snaps.ansible_facts.snapshots | default([])
+             | rejectattr('split_time', 'none') | sort(attribute='split_time')
+             | last | default({}) }}
+
+    - name: Restore {{ volume_name }} from the latest snapshot
+      hitachivantara.vspone_block.vsp.hv_snapshot:
+        connection_info: "{{ connection_info }}"
+        state: restore
+        spec:
+          primary_volume_id: "{{ tsi_ldev_id | int }}"
+          mirror_unit_id: "{{ latest_snap.mirror_unit_number }}"
+      register: restored
+      when:
+        - snapshot_action == 'restore'
+        - latest_snap | length > 0
+
+    - name: Stop if there is nothing to restore
+      ansible.builtin.fail:
+        msg: "No snapshot found for {{ volume_name }}. Run with snapshot_action=snapshot first."
+      when: snapshot_action == 'restore' and latest_snap | length == 0
+
+    - name: Result
+      ansible.builtin.debug:
+        msg:
+          - "Ticket    : {{ ticket }}"
+          - "Volume    : {{ volume_name }} (LDEV {{ tsi_ldev_id }})"
+          - "Action    : {{ snapshot_action }}{{ (' -> restored from MU ' ~ latest_snap.mirror_unit_number) if restored is changed else '' }}"
+          - "Snapshots : {{ snaps.ansible_facts.snapshots | default([]) | length }}"
+
+    - name: Snapshot list
+      ansible.builtin.debug:
+        msg: "MU {{ item.mirror_unit_number }} | {{ item.status }} | taken {{ item.split_time | default('-') }}"
+      loop: "{{ snaps.ansible_facts.snapshots | default([]) }}"
+      loop_control: { label: "MU {{ item.mirror_unit_number }}" }

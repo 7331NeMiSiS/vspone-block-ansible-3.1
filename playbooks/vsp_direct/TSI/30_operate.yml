@@ -1,0 +1,33 @@
+---
+# ###################################################################
+# Act 3 - Operate (day 2)
+# "The workload grew." Expand the volume online, show before/after.
+# Run it twice: the second run reports no change.
+# ###################################################################
+- name: Day-2 expand for {{ tenant }}
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../EU/vault/storage_vars.yml
+    - vars/tsi_vars.yml
+  tasks:
+    - name: Find the tenant volume
+      ansible.builtin.include_tasks: tasks/resolve_volume.yml
+
+    - name: Expand {{ volume_name }} to {{ expanded_size }} online
+      hitachivantara.vspone_block.vsp.hv_ldev:
+        connection_info: "{{ connection_info }}"
+        state: present
+        spec:
+          ldev_id: "{{ tsi_ldev_id | int }}"
+          size: "{{ expanded_size }}"
+      register: expanded
+
+    - name: Result
+      ansible.builtin.debug:
+        msg:
+          - "Ticket  : {{ ticket }}"
+          - "Volume  : {{ volume_name }} (LDEV {{ tsi_ldev_id }})"
+          - "Before  : {{ tsi_volume.total_capacity }}"
+          - "After   : {{ expanded.volume.total_capacity | default(tsi_volume.total_capacity) }}"
+          - "Action  : {{ 'expanded online, host stays connected' if expanded is changed else 'already at target size, nothing to do' }}"

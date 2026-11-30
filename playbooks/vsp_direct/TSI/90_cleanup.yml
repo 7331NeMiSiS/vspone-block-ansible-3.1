@@ -1,0 +1,73 @@
+---
+# ###################################################################
+# Reset after the demo (not shown on stage).
+# Removes, for the tenant: GAD pair + S-VOL, snapshots, host mapping,
+# P-VOL. Runs only with  -e confirm_cleanup=yes
+# ###################################################################
+- name: Decommission {{ tenant }}
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../EU/vault/storage_vars.yml
+    - vars/tsi_vars.yml
+  vars:
+    confirm_cleanup: "no"
+  tasks:
+    - name: Require explicit confirmation
+      ansible.builtin.assert:
+        that: confirm_cleanup | bool
+        fail_msg: "Destructive. Rerun with -e confirm_cleanup=yes"
+        quiet: true
+
+    - name: Find the tenant volume
+      ansible.builtin.include_tasks: tasks/resolve_volume.yml
+      vars:
+        tsi_volume_required: false
+
+    - name: Nothing to clean
+      ansible.builtin.meta: end_play
+      when: not tsi_found | bool
+
+    - name: Delete the GAD pair and its S-VOL on DC2
+      hitachivantara.vspone_block.vsp.hv_gad:
+        connection_info: "{{ connection_info }}"
+        secondary_connection_info: "{{ secondary_connection_info }}"
+        state: absent
+        spec:
+          copy_group_name: "{{ copy_group_name }}"
+          primary_volume_id: "{{ tsi_ldev_id | int }}"
+          should_delete_svol: true
+      register: gad_delete
+      failed_when: false
+
+    - name: List snapshots
+      hitachivantara.vspone_block.vsp.hv_snapshot_facts:
+        connection_info: "{{ connection_info }}"
+        spec:
+          primary_volume_id: "{{ tsi_ldev_id | int }}"
+      register: snaps
+
+    - name: Delete snapshots
+      hitachivantara.vspone_block.vsp.hv_snapshot:
+        connection_info: "{{ connection_info }}"
+        state: absent
+        spec:
+          primary_volume_id: "{{ tsi_ldev_id | int }}"
+          mirror_unit_id: "{{ item.mirror_unit_number }}"
+      loop: "{{ snaps.ansible_facts.snapshots | default([]) }}"
+      loop_control: { label: "MU {{ item.mirror_unit_number }}" }
+
+    - name: Delete the P-VOL (also unmaps it from host groups)
+      hitachivantara.vspone_block.vsp.hv_ldev:
+        connection_info: "{{ connection_info }}"
+        state: absent
+        spec:
+          ldev_id: "{{ tsi_ldev_id | int }}"
+          force: true
+
+    - name: Result
+      ansible.builtin.debug:
+        msg:
+          - "GAD pair  : {{ 'deleted' if gad_delete is changed else 'none or already gone' }}"
+          - "Snapshots : {{ snaps.ansible_facts.snapshots | default([]) | length }} deleted"
+          - "Volume    : {{ volume_name }} (LDEV {{ tsi_ldev_id }}) deleted"

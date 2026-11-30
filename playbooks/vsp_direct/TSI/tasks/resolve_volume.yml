@@ -1,0 +1,24 @@
+---
+# Finds the tenant volume by name, so no LDEV ID is ever copied by hand.
+# Sets: tsi_found (bool), tsi_volume (dict), tsi_ldev_id (int, -1 if absent)
+- name: Look up volume {{ volume_name }} by name
+  hitachivantara.vspone_block.vsp.hv_ldev_facts:
+    connection_info: "{{ connection_info }}"
+    spec:
+      name: "{{ volume_name }}"
+  register: tsi_lookup
+
+- name: Remember the volume
+  ansible.builtin.set_fact:
+    tsi_found: "{{ tsi_matches | length > 0 }}"
+    tsi_volume: "{{ tsi_matches | first | default({}) }}"
+    tsi_ldev_id: "{{ (tsi_matches | first | default({})).ldev_id | default(-1) | int }}"
+  vars:
+    tsi_matches: "{{ tsi_lookup.ansible_facts.volumes | default([]) | selectattr('name', 'equalto', volume_name) | list }}"
+
+- name: Stop if the volume must exist but does not
+  ansible.builtin.assert:
+    that: tsi_found | bool
+    fail_msg: "Volume {{ volume_name }} not found. Run 20_provision.yml for tenant {{ tenant }} first."
+    quiet: true
+  when: tsi_volume_required | default(true) | bool

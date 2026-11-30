@@ -1,0 +1,41 @@
+---
+# ###################################################################
+# T-Systems Iberia demo - shared variables.
+# Credentials and array addresses come from ../EU/vault/storage_vars.yml.
+# Anything here can be overridden by an AAP survey or extra var.
+# ###################################################################
+
+# ---- The tenant / workload (survey fields) ----
+tenant: "AYTO-DEMO"                      # used in every object name
+ticket: "CHG0001234"                     # change/ticket reference, shown in every job summary
+volume_size: "15GB"                      # Provision
+expanded_size: "30GB"                    # Operate
+
+# ---- Derived names (keep under 32 chars) ----
+volume_name: "{{ tenant | upper }}-VOL01"
+snapshot_group_name: "{{ tenant | upper }}-SNAP"
+copy_group_name: "{{ tenant | upper }}-CG"
+copy_pair_name: "{{ tenant | upper }}-PAIR"
+
+# ---- DC1 (primary) ----
+dc1_pool_id: 0
+snapshot_pool_id: 0
+dc1_fc_host: "DC1-PROD-ESXi-100"
+dc1_port_ids: ["CL1-A", "CL2-A"]
+
+# ---- DC2 (secondary) ----
+secondary_pool_id: 0
+dc2_fc_host: "DC2-PROD-ESXi-28"
+dc2_port_ids: ["CL3-A", "CL4-A"]
+quorum_disk_id: 1
+
+# ---- Connections (built from the vault) ----
+connection_info:
+  address: "{{ storage_address }}"
+  username: "{{ vault_storage_username }}"
+  password: "{{ vault_storage_secret }}"
+
+secondary_connection_info:
+  address: "{{ secondary_storage_address }}"
+  username: "{{ vault_secondary_storage_username }}"
+  password: "{{ vault_secondary_storage_secret }}"

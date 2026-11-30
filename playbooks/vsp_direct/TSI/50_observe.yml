@@ -1,0 +1,86 @@
+---
+# ###################################################################
+# Act 5 - Observe
+# "The same automation that changes the estate can report on it."
+# Pool capacity on both arrays + the tenant's service status.
+# Writes tsi_observe.json next to the job: the hand-off point for
+# Grafana / a monitoring platform later.
+# ###################################################################
+- name: Observe capacity and service status
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../EU/vault/storage_vars.yml
+    - vars/tsi_vars.yml
+  vars:
+    arrays:
+      - { site: "DC1", conn: "{{ connection_info }}" }
+      - { site: "DC2", conn: "{{ secondary_connection_info }}" }
+    warn_pct: 70
+    crit_pct: 85
+  tasks:
+    - name: Pool facts
+      hitachivantara.vspone_block.vsp.hv_storagepool_facts:
+        connection_info: "{{ item.conn }}"
+      loop: "{{ arrays }}"
+      loop_control: { label: "{{ item.site }}" }
+      register: pools
+
+    - name: Tenant volume (if provisioned)
+      ansible.builtin.include_tasks: tasks/resolve_volume.yml
+      vars:
+        tsi_volume_required: false
+
+    - name: Tenant snapshots
+      hitachivantara.vspone_block.vsp.hv_snapshot_facts:
+        connection_info: "{{ connection_info }}"
+        spec:
+          primary_volume_id: "{{ tsi_ldev_id | int }}"
+      register: snaps
+      when: tsi_found | bool
+
+    - name: Tenant GAD pair
+      hitachivantara.vspone_block.vsp.hv_gad_facts:
+        connection_info: "{{ connection_info }}"
+        secondary_connection_info: "{{ secondary_connection_info }}"
+        spec:
+          copy_group_name: "{{ copy_group_name }}"
+          copy_pair_name: "{{ copy_pair_name }}"
+      register: gad_state
+      failed_when: false
+      when: tsi_found | bool
+
+    - name: Build the report
+      ansible.builtin.set_fact:
+        report_pools: "{{ report_pools | default([]) + [row] }}"
+      vars:
+        rate: "{{ item.1.used_capacity_rate | default(0) | int }}"
+        row:
+          site: "{{ item.0.item.site }}"
+          pool_id: "{{ item.1.pool_id }}"
+          pool_name: "{{ item.1.pool_name }}"
+          used_pct: "{{ rate | int }}"
+          free_tib: "{{ ((item.1.available_volume_capacity_mb | default(0) | int) / 1048576) | round(2) }}"
+          status: "{{ 'CRITICAL' if rate | int >= crit_pct else ('WARNING' if rate | int >= warn_pct else 'OK') }}"
+      loop: "{{ pools.results | subelements('ansible_facts.storage_pool') }}"
+      loop_control: { label: "{{ item.0.item.site }} / {{ item.1.pool_id }}" }
+
+    - name: Capacity
+      ansible.builtin.debug:
+        msg: "[{{ item.status }}] {{ item.site }} pool {{ item.pool_id }} {{ item.pool_name }}: {{ item.used_pct }}% used, {{ item.free_tib }} TiB free"
+      loop: "{{ report_pools }}"
+      loop_control: { label: "{{ item.site }} / {{ item.pool_id }}" }
+
+    - name: Service status for {{ tenant }}
+      ansible.builtin.debug:
+        msg:
+          - "Volume    : {{ (volume_name ~ ' ' ~ tsi_volume.total_capacity ~ ' (LDEV ' ~ tsi_ldev_id ~ ')') if tsi_found | bool else 'not provisioned' }}"
+          - "Used      : {{ tsi_volume.used_capacity | default('-') if tsi_found | bool else '-' }}"
+          - "Snapshots : {{ snaps.ansible_facts.snapshots | default([]) | length if tsi_found | bool else 0 }}"
+          - "GAD       : {{ (gad_state.ansible_facts.gad_pair | default([{}]) | first).primary_volume_status | default('none') if tsi_found | bool else 'none' }}"
+
+    - name: Write report for monitoring
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/tsi_observe.json"
+        content: "{{ {'tenant': tenant, 'pools': report_pools, 'volume': tsi_volume} | to_nice_json }}"
+        mode: "0644"

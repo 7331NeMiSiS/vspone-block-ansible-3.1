@@ -1,0 +1,63 @@
+---
+# ###################################################################
+# Act 4b - Protect: active-active across two sites (GAD)
+# Uniform host access with ALUA: each site's host prefers its local
+# array. Zero RPO, zero RTO. Idempotent: rerun reports the pair state.
+# ###################################################################
+- name: Make {{ tenant }} active-active across DC1 and DC2
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../EU/vault/storage_vars.yml
+    - vars/tsi_vars.yml
+  tasks:
+    - name: Find the tenant volume
+      ansible.builtin.include_tasks: tasks/resolve_volume.yml
+
+    - name: Build DC1 host group list (local paths preferred)
+      ansible.builtin.set_fact:
+        dc1_hostgroups: "{{ (dc1_hostgroups | default([])) + [{'name': dc1_fc_host, 'port_id': item, 'enable_preferred_path': true}] }}"
+      loop: "{{ dc1_port_ids }}"
+
+    - name: Build DC2 host group list
+      ansible.builtin.set_fact:
+        dc2_hostgroups: "{{ (dc2_hostgroups | default([])) + [{'name': dc2_fc_host, 'port_id': item, 'enable_preferred_path': true}] }}"
+      loop: "{{ dc2_port_ids }}"
+
+    - name: Create GAD pair {{ copy_pair_name }}
+      hitachivantara.vspone_block.vsp.hv_gad:
+        connection_info: "{{ connection_info }}"
+        secondary_connection_info: "{{ secondary_connection_info }}"
+        state: present
+        spec:
+          copy_group_name: "{{ copy_group_name }}"
+          copy_pair_name: "{{ copy_pair_name }}"
+          primary_volume_id: "{{ tsi_ldev_id | int }}"
+          secondary_pool_id: "{{ secondary_pool_id }}"
+          quorum_disk_id: "{{ quorum_disk_id }}"
+          set_alua_mode: true
+          primary_resource_group_name: "meta_resource"
+          primary_hostgroups: "{{ dc1_hostgroups }}"
+          secondary_hostgroups: "{{ dc2_hostgroups }}"
+      register: gad
+
+    - name: Read the pair state from both arrays
+      hitachivantara.vspone_block.vsp.hv_gad_facts:
+        connection_info: "{{ connection_info }}"
+        secondary_connection_info: "{{ secondary_connection_info }}"
+        spec:
+          copy_group_name: "{{ copy_group_name }}"
+          copy_pair_name: "{{ copy_pair_name }}"
+      register: gad_state
+
+    - name: Result
+      ansible.builtin.debug:
+        msg:
+          - "Ticket   : {{ ticket }}"
+          - "Pair     : {{ copy_group_name }} / {{ copy_pair_name }}"
+          - "DC1 P-VOL: LDEV {{ p.primary_volume_id | default(tsi_ldev_id) }} on {{ p.primary_volume_storage_serial_number | default('?') }} - {{ p.primary_volume_status | default('?') }}"
+          - "DC2 S-VOL: LDEV {{ p.secondary_volume_id | default('?') }} on {{ p.secondary_volume_storage_serial_number | default('?') }} - {{ p.secondary_volume_status | default('?') }}"
+          - "ALUA     : {{ p.is_alua_enabled | default('?') }}"
+          - "Action   : {{ 'pair created' if gad is changed else 'pair already in place' }}"
+      vars:
+        p: "{{ gad_state.ansible_facts.gad_pair | default([{}]) | first }}"

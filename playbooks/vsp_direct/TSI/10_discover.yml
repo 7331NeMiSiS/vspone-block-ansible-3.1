@@ -1,0 +1,67 @@
+---
+# ###################################################################
+# Act 1 - Discover
+# "Before we deploy anything, what do we have?"
+# Read-only. Both arrays: system, pools, host groups.
+# ###################################################################
+- name: Discover the storage estate
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../EU/vault/storage_vars.yml
+    - vars/tsi_vars.yml
+  vars:
+    arrays:
+      - { site: "DC1", conn: "{{ connection_info }}" }
+      - { site: "DC2", conn: "{{ secondary_connection_info }}" }
+  tasks:
+    - name: Storage system facts
+      hitachivantara.vspone_block.vsp.hv_storagesystem_facts:
+        connection_info: "{{ item.conn }}"
+      loop: "{{ arrays }}"
+      loop_control: { label: "{{ item.site }}" }
+      register: systems
+
+    - name: Pool facts
+      hitachivantara.vspone_block.vsp.hv_storagepool_facts:
+        connection_info: "{{ item.conn }}"
+      loop: "{{ arrays }}"
+      loop_control: { label: "{{ item.site }}" }
+      register: pools
+
+    - name: Host group facts on the demo ports
+      hitachivantara.vspone_block.vsp.hv_hg_facts:
+        connection_info: "{{ item.conn }}"
+        spec:
+          port_ids: "{{ dc1_port_ids if item.site == 'DC1' else dc2_port_ids }}"
+      loop: "{{ arrays }}"
+      loop_control: { label: "{{ item.site }}" }
+      register: hostgroups
+
+    - name: Estate summary
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.0.site }}:
+          {{ s.model | default('?') }} SN {{ s.serial_number | default('?') }},
+          microcode {{ s.microcode_version | default('?') }},
+          health {{ s.health_status | default('?') }},
+          free {{ s.free_capacity | default('?') }} of {{ s.total_capacity | default('?') }}
+      vars:
+        s: "{{ item.1.ansible_facts.storage_system | default({}) }}"
+      loop: "{{ arrays | zip(systems.results) | list }}"
+      loop_control: { label: "{{ item.0.site }}" }
+
+    - name: Pools
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.0.item.site }} pool {{ item.1.pool_id }} {{ item.1.pool_name }}:
+          {{ item.1.used_capacity_rate | default('?') }}% used,
+          {{ ((item.1.available_volume_capacity_mb | default(0) | int) / 1048576) | round(1) }} TiB free
+      loop: "{{ pools.results | subelements('ansible_facts.storage_pool') }}"
+      loop_control: { label: "{{ item.0.item.site }} / {{ item.1.pool_id }}" }
+
+    - name: Host groups ready for the workload
+      ansible.builtin.debug:
+        msg: "{{ item.ansible_facts.hostGroups | map(attribute='host_group_name') | zip(item.ansible_facts.hostGroups | map(attribute='port_id')) | map('join', ' @ ') | list }}"
+      loop: "{{ hostgroups.results }}"
+      loop_control: { label: "{{ item.item.site }}" }
