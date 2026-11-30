@@ -36,7 +36,7 @@
       hitachivantara.vspone_block.vsp.hv_hg_facts:
         connection_info: "{{ conn_by_site[item.site] }}"
         spec:
-          port_ids: "{{ dc1_port_ids if item.site == 'DC1' else dc2_port_ids }}"
+          ports: "{{ dc1_port_ids if item.site == 'DC1' else dc2_port_ids }}"
       loop: "{{ arrays }}"
       loop_control: { label: "{{ item.site }}" }
       register: hostgroups

@@ -41,7 +41,7 @@
         spec:
           state: present_ldev
           name: "{{ dc1_fc_host }}"
-          port_id: "{{ item }}"
+          port: "{{ item }}"
           ldevs:
             - "{{ tsi_ldev_id | int }}"
       loop: "{{ dc1_port_ids }}"
