@@ -4,7 +4,7 @@
 # "Before we deploy anything, what do we have?"
 # Read-only. Both arrays: system, pools, host groups.
 # ###################################################################
-- name: Discover the storage estate
+- name: Discover the storage estate for Carlos
   hosts: localhost
   gather_facts: false
   vars_files:
