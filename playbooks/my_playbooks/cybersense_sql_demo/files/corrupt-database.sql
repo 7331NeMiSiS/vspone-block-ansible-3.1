@@ -81,9 +81,10 @@ BEGIN
   SET @hi = @lo + @step;
   UPDATE dbo.Documents SET
     Title = CONVERT(nvarchar(200), CRYPT_GEN_RANDOM(2 * LEN(Title))),
-    Body  = CONVERT(nvarchar(max), CRYPT_GEN_RANDOM(CASE WHEN DATALENGTH(Body) > 8000 THEN 8000 ELSE DATALENGTH(Body) END))
+    -- DATALENGTH of nvarchar(max) is bigint; CRYPT_GEN_RANDOM takes an int of at most 8000.
+    Body  = CONVERT(nvarchar(max), CRYPT_GEN_RANDOM(CAST(CASE WHEN DATALENGTH(Body) > 8000 THEN 8000 ELSE DATALENGTH(Body) END AS int)))
           + CASE WHEN DATALENGTH(Body) > 8000
-                 THEN CONVERT(nvarchar(max), CRYPT_GEN_RANDOM(CASE WHEN DATALENGTH(Body) > 16000 THEN 8000 ELSE DATALENGTH(Body) - 8000 END))
+                 THEN CONVERT(nvarchar(max), CRYPT_GEN_RANDOM(CAST(CASE WHEN DATALENGTH(Body) > 16000 THEN 8000 ELSE DATALENGTH(Body) - 8000 END AS int)))
                  ELSE N'' END
   WHERE DocID > @lo AND DocID <= @hi AND DocID % 100 < @pct;
   SET @lo = @hi;

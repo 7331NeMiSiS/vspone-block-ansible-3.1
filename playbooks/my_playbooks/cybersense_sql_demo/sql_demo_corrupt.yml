@@ -1,8 +1,12 @@
 ---
 # CyberSense SQL demo - SATURDAY: simulated database ransomware, then scan.
 #   1. Overwrite every readable text column of NorthbridgeBank with random bytes
-#      (rows and structure stay; the content is destroyed) and add a ransom note.
-#   2. Scan, so CyberSense raises its alert on the corrupted copy.
+#      through SQL Server and add a ransom note: what a person sees is destroyed.
+#   2. Take the database offline and overwrite the body of a share of the data
+#      pages in the .mdf, as file-level ransomware does: the page checksums break,
+#      which is what CyberSense's database check finds. (Stage 1 alone keeps every
+#      page valid, and CyberSense scans that as Clean.)
+#   3. Scan, so CyberSense raises its alert on the corrupted copy.
 # Safe: only NorthbridgeBank on sqlcs01 is touched, and the Friday job rebuilds it.
 - name: Simulated ransomware on NorthbridgeBank
   hosts: "{{ sql_demo_host | default('sqlcs01') }}"
@@ -10,6 +14,9 @@
   vars:
     demo_dir: 'C:\cybersense-sql-demo'
     corrupt_percent: 100
+    damage_percent: 10
+    # Both stages refuse to run unless the target's computer name is this one.
+    sql_demo_computer_name: SQLCS01
   tasks:
     - name: Copy the SQL scripts
       ansible.windows.win_copy:
@@ -19,7 +26,7 @@
     - name: Encrypt the data in place (about 20-40 minutes)
       ansible.windows.win_shell: >-
         & '{{ demo_dir }}\Invoke-SqlFile.ps1' -File '{{ demo_dir }}\corrupt-database.sql'
-        -Tokens @{ PERCENT = {{ corrupt_percent | int }}; HOSTNAME = $env:COMPUTERNAME }
+        -Tokens @{ PERCENT = {{ corrupt_percent | int }}; HOSTNAME = '{{ sql_demo_computer_name }}' }
       async: 14400
       poll: 60
       register: enc
@@ -28,9 +35,18 @@
       ansible.builtin.debug:
         var: enc.stdout_lines
 
+    - name: Damage data pages in the database file (about 2 minutes)
+      ansible.windows.win_shell: >-
+        & '{{ demo_dir }}\Damage-DataPages.ps1' -Percent {{ damage_percent | int }} -Expected '{{ sql_demo_computer_name }}'
+      register: dmg
+
+    - name: Page damage log
+      ansible.builtin.debug:
+        var: dmg.stdout_lines
+
     - name: What a human sees now
       ansible.windows.win_shell: >-
-        & '{{ demo_dir }}\Invoke-SqlFile.ps1' -File '{{ demo_dir }}\show-sample.sql'
+        & '{{ demo_dir }}\Invoke-SqlFile.ps1' -File '{{ demo_dir }}\show-sample.sql' -ContinueOnError
       register: sample
 
     - name: Sample rows

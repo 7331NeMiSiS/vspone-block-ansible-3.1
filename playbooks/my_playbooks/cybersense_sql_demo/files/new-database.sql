@@ -16,7 +16,10 @@ SET NOCOUNT ON;
 USE master;
 IF DB_ID(N'NorthbridgeBank') IS NOT NULL
 BEGIN
-  ALTER DATABASE NorthbridgeBank SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+  -- After the Saturday job some pages are damaged; an OFFLINE or SUSPECT database
+  -- cannot be set single-user, but it can still be dropped (its files are removed).
+  IF (SELECT state_desc FROM sys.databases WHERE name = N'NorthbridgeBank') = N'ONLINE'
+    ALTER DATABASE NorthbridgeBank SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
   DROP DATABASE NorthbridgeBank;
   RAISERROR('dropped the previous NorthbridgeBank', 0, 1) WITH NOWAIT;
 END

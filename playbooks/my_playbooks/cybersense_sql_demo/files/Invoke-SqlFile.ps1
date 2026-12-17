@@ -4,7 +4,10 @@
 param(
   [Parameter(Mandatory)] [string] $File,
   [hashtable] $Tokens = @{},
-  [string] $Server = '.'
+  [string] $Server = '.',
+  # Report a failing batch and go on with the next (used by show-sample.sql, where
+  # a damaged page is the point: error 824 is severity 24 and drops the connection).
+  [switch] $ContinueOnError
 )
 $ErrorActionPreference = 'Stop'
 $sql = Get-Content -Raw -Path $File
@@ -20,8 +23,16 @@ try {
   $i = 0
   foreach ($b in $batches) {
     $i++
+    if ($cn.State -ne 'Open') { $cn.Open() }
     $cmd = $cn.CreateCommand(); $cmd.CommandTimeout = 0; $cmd.CommandText = $b
-    [void]$cmd.ExecuteNonQuery()
+    try { [void]$cmd.ExecuteNonQuery() }
+    catch {
+      if (-not $ContinueOnError) { throw }
+      $msgs | ForEach-Object { $_ }; $msgs.Clear()
+      "ERROR: " + $_.Exception.InnerException.Message
+      $cn.Close()
+      continue
+    }
     $msgs | ForEach-Object { $_ }; $msgs.Clear()
   }
 } finally { $cn.Close() }
