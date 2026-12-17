@@ -1,0 +1,119 @@
+---
+# Start a CyberSense policy scan, wait for it to finish and report its alerts.
+# Needs: cs_host, cs_user, cs_password (from the "CyberSense Credentials" credential),
+#        cs_policy_name (display name, e.g. SQL-Corrupt)
+# Optional: cs_wait_minutes (default 240)
+#           cs_clear_first (default false): clear this policy's pending alerts before the scan.
+#           Only alerts whose policy is exactly cs_policy_name are touched.
+- name: Log in to CyberSense
+  ansible.builtin.uri:
+    url: "https://{{ cs_host }}/ierest/v1/sessions"
+    method: POST
+    body_format: json
+    body: { user_name: "{{ cs_user }}", password: "{{ cs_password }}" }
+    headers: { sessionId: "" }
+    validate_certs: false
+    status_code: [200, 201]
+  register: cs_login
+  no_log: true
+
+- name: Run the scan, always closing the session
+  block:
+    - name: Find the policy
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/policies"
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+      register: cs_policies
+
+    - name: Pick {{ cs_policy_name }}
+      ansible.builtin.set_fact:
+        cs_policy: "{{ (cs_policies.json.policies | default(cs_policies.json)) | selectattr('display_name', 'equalto', cs_policy_name) | rejectattr('inactive', 'true') | first }}"
+
+    - name: Pending alerts before the scan
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/notifications?current_index&status=pending&howmany=500"
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+      register: cs_before
+      when: cs_clear_first | default(false) | bool
+
+    - name: Clear this policy's pending alerts (start the week clean)
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/notifications"
+        method: PATCH
+        body_format: json
+        # Built inside one expression so clear stays an integer (see clear_alerts.yml).
+        body: "{{ {'clear': 1, 'ids': cs_old_ids} | to_json }}"
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+        status_code: [200, 204]
+      vars:
+        cs_old_ids: >-
+          {{ (cs_before.json.notifications | default(cs_before.json))
+             | selectattr('policyname', 'defined') | selectattr('policyname', 'equalto', cs_policy_name)
+             | map(attribute='id') | map('int') | list }}
+      when:
+        - cs_clear_first | default(false) | bool
+        - cs_old_ids | length > 0
+      changed_when: true
+
+    - name: Start the scan
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/policies/{{ cs_policy.policy_name_encoded }}/jobs"
+        method: POST
+        body_format: json
+        body: { start: true }
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+        status_code: [200, 201, 202]
+      register: cs_start
+
+    - name: Wait for the scan to finish (polls every 2 minutes)
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/policies"
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+      register: cs_poll
+      vars:
+        cs_now: "{{ (cs_poll.json.policies | default(cs_poll.json)) | selectattr('policy_name_encoded', 'equalto', cs_policy.policy_name_encoded) | first }}"
+      until: >-
+        cs_poll.json is defined and
+        (cs_now.last_job_number | default(0) | int) > (cs_policy.last_job_number | default(0) | int) and
+        cs_now.last_job_state in ['Done', 'Failed', 'Partial', 'Canceled'] and
+        not (cs_now.queued_job | default(false) | bool)
+      retries: "{{ ((cs_wait_minutes | default(240) | int) / 2) | int }}"
+      delay: 120
+
+    - name: Scan result
+      ansible.builtin.set_fact:
+        cs_result: "{{ (cs_poll.json.policies | default(cs_poll.json)) | selectattr('policy_name_encoded', 'equalto', cs_policy.policy_name_encoded) | first }}"
+
+    - name: Pending alerts
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/notifications?current_index&status=pending&howmany=500"
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+      register: cs_alerts
+
+    - name: Alerts from this policy
+      ansible.builtin.set_fact:
+        cs_policy_alerts: >-
+          {{ (cs_alerts.json.notifications | default(cs_alerts.json))
+             | selectattr('policyname', 'defined') | selectattr('policyname', 'equalto', cs_policy_name) | list }}
+
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          - "Policy {{ cs_policy_name }}: job {{ cs_result.last_job_number }} finished {{ cs_result.last_job_state }}"
+          - "Pending alerts from this policy: {{ cs_policy_alerts | length }}"
+          - "{{ cs_policy_alerts | map(attribute='type') | list | unique }}"
+  always:
+    - name: Log out
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/sessions/{{ cs_login.json.sessionid }}"
+        method: DELETE
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+        status_code: [200, 204, 404]
+      failed_when: false

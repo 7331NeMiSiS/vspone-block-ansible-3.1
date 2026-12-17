@@ -1,0 +1,47 @@
+---
+# CyberSense SQL demo - SATURDAY: simulated database ransomware, then scan.
+#   1. Overwrite every readable text column of NorthbridgeBank with random bytes
+#      (rows and structure stay; the content is destroyed) and add a ransom note.
+#   2. Scan, so CyberSense raises its alert on the corrupted copy.
+# Safe: only NorthbridgeBank on sqlcs01 is touched, and the Friday job rebuilds it.
+- name: Simulated ransomware on NorthbridgeBank
+  hosts: "{{ sql_demo_host | default('sqlcs01') }}"
+  gather_facts: false
+  vars:
+    demo_dir: 'C:\cybersense-sql-demo'
+    corrupt_percent: 100
+  tasks:
+    - name: Copy the SQL scripts
+      ansible.windows.win_copy:
+        src: "files/"
+        dest: '{{ demo_dir }}\'
+
+    - name: Encrypt the data in place (about 20-40 minutes)
+      ansible.windows.win_shell: >-
+        & '{{ demo_dir }}\Invoke-SqlFile.ps1' -File '{{ demo_dir }}\corrupt-database.sql'
+        -Tokens @{ PERCENT = {{ corrupt_percent | int }}; HOSTNAME = $env:COMPUTERNAME }
+      async: 14400
+      poll: 60
+      register: enc
+
+    - name: Corruption log
+      ansible.builtin.debug:
+        var: enc.stdout_lines
+
+    - name: What a human sees now
+      ansible.windows.win_shell: >-
+        & '{{ demo_dir }}\Invoke-SqlFile.ps1' -File '{{ demo_dir }}\show-sample.sql'
+      register: sample
+
+    - name: Sample rows
+      ansible.builtin.debug:
+        var: sample.stdout_lines
+
+- name: Scan the corrupted database
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    cs_policy_name: SQL-Corrupt
+  tasks:
+    - ansible.builtin.include_tasks: tasks/cs_run_policy.yml
