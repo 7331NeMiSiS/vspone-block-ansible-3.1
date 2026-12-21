@@ -6,8 +6,11 @@
 #   Air gap     DC2-B28 826 --TrueCopy--> DC1-B28 827       CyberSense policy SQL-AirGap
 #   IRE         DC1-B28 827 --HUR--> DC2-B28 828            boot VM sqlire01 from it
 #
-#   1. Refresh the clone: ShadowImage resync, wait PAIR, split.
+#   The ShadowImage clone rests in PAIR (in sync with DR) between cycles.
+#   1. Freeze the clone: split ShadowImage (seconds). The array needs the clone split
+#      before TrueCopy can resync from it (rule D004-C3BE).
 #   2. Refresh the air gap: TrueCopy resync, wait PAIR, split (the air gap is then frozen).
+#      Then the clone goes straight back in sync with DR.
 #   3. Scan: CyberSense takes its own Safe Snap of the air gap and scans it.
 #   4. Gate: only when the scan finished AND the policy has no pending alert
 #      (an alert raised now, or one nobody has cleared since an earlier incident).
@@ -16,6 +19,9 @@
 #      Not clean: IRE is left alone and keeps the last clean copy.
 #
 # Every array step is a Kaname Local job, so it shows on Kaname's Jobs page.
+# Safe to rerun after a failure: every pair action is followed by a wait for the pair
+# state, and an action the array refuses because the pair is already there (syncing,
+# split) does not stop the cycle. A clone still copying is waited on, not resynced.
 # AAP credentials: "Kaname Local" (kaname_url/user/password) + "CyberSense Credentials".
 - name: Air-gap cycle
   hosts: localhost
@@ -40,8 +46,16 @@
   tasks:
     - ansible.builtin.include_tasks: tasks/kaname_login.yml
 
-    # ── 1. Clone ─────────────────────────────────────────────────────────────
-    - name: ShadowImage resync
+    # ── 1. Clone: in sync, then frozen ───────────────────────────────────────
+    - name: "1 Pick point-in-time: is the ShadowImage clone in sync?"
+      ansible.builtin.include_tasks: tasks/kaname_pair_round.yml
+      vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_delay: 10 }
+    - name: Remember it
+      ansible.builtin.set_fact:
+        si_in_sync: "{{ pair_status in ['PAIR', 'COPY'] }}"
+        pair_status: ""
+    - name: "1 Pick point-in-time: catch-up resync (clone was split)"
+      when: not (si_in_sync | bool)
       ansible.builtin.include_tasks: tasks/kaname_job.yml
       vars:
         job_name: ShadowImage resync
@@ -50,17 +64,18 @@
         job_body: "{{ si_key | combine({'action': 'resync', 'pair': si_pair}) }}"
     - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
       vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PAIR] }
-    - name: ShadowImage split
+    - name: "1 Pick point-in-time: ShadowImage split (freeze the clone)"
       ansible.builtin.include_tasks: tasks/kaname_job.yml
       vars:
         job_name: ShadowImage split
+        job_tolerate_failure: true
         job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
         job_body: "{{ si_key | combine({'action': 'split', 'pair': si_pair}) }}"
     - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
       vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PSUS] }
 
     # ── 2. Air gap ───────────────────────────────────────────────────────────
-    - name: TrueCopy resync to the air gap
+    - name: "2 Replicate to air gap: TrueCopy resync"
       ansible.builtin.include_tasks: tasks/kaname_job.yml
       vars:
         job_name: TrueCopy resync
@@ -69,25 +84,33 @@
         job_body: "{{ ag_tc | combine({'device_id': dc2, 'doSwapSvol': false}) }}"
     - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
       vars: { pair_kind: remote, pair_device: "{{ dc2 }}", pair_name: "{{ ag_tc.copyPairName }}", pair_want: [PAIR] }
-    - name: TrueCopy split (freeze the air gap)
+    - name: "2 Replicate to air gap: TrueCopy split (freeze the air gap)"
       ansible.builtin.include_tasks: tasks/kaname_job.yml
       vars:
         job_name: TrueCopy split
+        job_tolerate_failure: true
         job_path: /storage-api/replication/copy-pairs/split
         job_body: "{{ ag_tc | combine({'device_id': dc2, 'svolAccessMode': 'r', 'doPvolWriteProtect': false}) }}"
     - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
       vars: { pair_kind: remote, pair_device: "{{ dc2 }}", pair_name: "{{ ag_tc.copyPairName }}", pair_want: [PSUS] }
+    - name: "2 Replicate to air gap: clone back in sync"
+      ansible.builtin.include_tasks: tasks/kaname_job.yml
+      vars:
+        job_name: ShadowImage resync
+        job_tolerate_failure: true
+        job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
+        job_body: "{{ si_key | combine({'action': 'resync', 'pair': si_pair}) }}"
 
     # ── 3. Scan ──────────────────────────────────────────────────────────────
-    - name: Scan the air gap
+    - name: "3 Identify clean copy: CyberSense scan"
       ansible.builtin.include_tasks: ../cybersense_sql_demo/tasks/cs_run_policy.yml
 
     # ── 4. Gate ──────────────────────────────────────────────────────────────
-    - name: Verdict
+    - name: "3 Identify clean copy: verdict"
       ansible.builtin.set_fact:
         airgap_clean: >-
           {{ cs_result.last_job_state == 'Done' and (cs_policy_alerts | length) == 0 }}
-    - name: Gate
+    - name: "3 Identify clean copy: gate"
       ansible.builtin.debug:
         msg: >-
           {{ 'CLEAN: sending this copy to IRE' if (airgap_clean | bool)
@@ -95,10 +118,10 @@
                   ' pending alert(s)): IRE keeps the last clean copy' }}
 
     # ── 5. IRE ───────────────────────────────────────────────────────────────
-    - name: Send the clean copy to IRE
+    - name: "4 Move clean copy: HUR to IRE"
       when: (airgap_clean | bool) or (force_ire_sync | bool)
       block:
-        - name: HUR resync to IRE
+        - name: "4 Move clean copy: HUR resync to IRE"
           ansible.builtin.include_tasks: tasks/kaname_job.yml
           vars:
             job_name: HUR resync to IRE
@@ -107,15 +130,16 @@
             job_body: "{{ ire_ur | combine({'device_id': dc1, 'doSwapSvol': false}) }}"
         - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
           vars: { pair_kind: remote, pair_device: "{{ dc1 }}", pair_name: "{{ ire_ur.copyPairName }}", pair_want: [PAIR] }
-        - name: HUR split (IRE writable for the recovery VM)
+        - name: "4 Move clean copy: HUR split (IRE writable for the recovery VM)"
           ansible.builtin.include_tasks: tasks/kaname_job.yml
           vars:
             job_name: HUR split
+            job_tolerate_failure: true
             job_path: /storage-api/replication/copy-pairs/split
             job_body: "{{ ire_ur | combine({'device_id': dc1, 'svolAccessMode': 'rw', 'doPvolWriteProtect': false}) }}"
         - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
           vars: { pair_kind: remote, pair_device: "{{ dc1 }}", pair_name: "{{ ire_ur.copyPairName }}", pair_want: [PSUS] }
-        - name: Safe Snap on IRE
+        - name: "5 Ready for recovery: Safe Snap on IRE"
           ansible.builtin.include_tasks: tasks/kaname_job.yml
           vars:
             job_name: Safe Snap on IRE
@@ -126,6 +150,10 @@
               poolId: 0
               copyGroupName: "{{ ire_snap_group }}"
               retentionPeriod: "{{ ire_retention_hours | int }}"
+
+    - name: "Clone in sync again"
+      ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+      vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PAIR, COPY] }
 
     - name: Cycle result
       ansible.builtin.debug:

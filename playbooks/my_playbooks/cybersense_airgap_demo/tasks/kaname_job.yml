@@ -2,8 +2,10 @@
 # Start one Kaname job and wait for it to finish. Fails when the job fails.
 # In:  job_name, job_path (e.g. /snapshots/shadowimage/<id>/action), job_body (dict)
 #      job_wait_minutes (default 15)
-#      job_tolerate_failure (default false): a resync whose job Kaname stops waiting on
-#        while the array keeps copying; the pair wait that follows decides instead.
+#      job_tolerate_failure (default false): the pair wait that follows decides instead.
+#        Use it for pair actions: a refusal (pair already syncing or split on a rerun),
+#        a failure or a job Kaname keeps "running" while the array copies never ends
+#        the cycle. The tolerated job is only watched for job_wait_minutes (default 3).
 # Out: kaname_job_result (the job document)
 - name: "{{ job_name }}: start"
   ansible.builtin.uri:
@@ -19,7 +21,14 @@
 - name: "{{ job_name }}: refused"
   ansible.builtin.fail:
     msg: "Kaname refused: {{ kaname_start.json.error | default(kaname_start.json) }}"
-  when: not (kaname_start.json.success | default(false) | bool) or kaname_start.json.job_id is not defined
+  when:
+    - not (kaname_start.json.success | default(false) | bool) or kaname_start.json.job_id is not defined
+    - not (job_tolerate_failure | default(false) | bool)
+
+- name: "{{ job_name }}: refused, the pair state decides"
+  ansible.builtin.debug:
+    msg: "{{ kaname_start.json.error | default(kaname_start.json) }}"
+  when: kaname_start.json.job_id is not defined
 
 - name: "{{ job_name }}: wait"
   ansible.builtin.uri:
@@ -27,24 +36,28 @@
     headers: { Cookie: "{{ kaname_cookie }}" }
     validate_certs: false
   register: kaname_poll
+  when: kaname_start.json.job_id is defined
+  ignore_errors: "{{ job_tolerate_failure | default(false) | bool }}"
   until: >-
     (kaname_poll.json.job | default(kaname_poll.json)).status | default('')
     in ['completed', 'failed', 'error', 'cancelled', 'partial']
-  retries: "{{ ((job_wait_minutes | default(15) | int) * 6) | int }}"
+  retries: "{{ ((job_wait_minutes | default(3 if (job_tolerate_failure | default(false) | bool) else 15) | int) * 6) | int }}"
   delay: 10
 
 - name: "{{ job_name }}: result"
   ansible.builtin.set_fact:
-    kaname_job_result: "{{ kaname_poll.json.job | default(kaname_poll.json) }}"
+    kaname_job_result: "{{ (kaname_poll.json | default({})).job | default(kaname_poll.json | default({'status': 'refused'})) }}"
 
 - name: "{{ job_name }}: failed"
   ansible.builtin.fail:
-    msg: "Kaname job {{ kaname_start.json.job_id }} {{ kaname_job_result.status }}: {{ kaname_job_result.error | default('') }}"
+    msg: "Kaname job {{ kaname_start.json.job_id | default('-') }} {{ kaname_job_result.status | default('?') }}: {{ kaname_job_result.error | default('') }}"
   when:
-    - kaname_job_result.status != 'completed'
+    - kaname_job_result.status | default('') != 'completed'
     - not (job_tolerate_failure | default(false) | bool)
 
 - name: "{{ job_name }}: Kaname stopped waiting, the pair state decides"
   ansible.builtin.debug:
-    msg: "{{ kaname_job_result.error | default('') }}"
-  when: kaname_job_result.status != 'completed'
+    msg: "{{ kaname_job_result.status | default('') }} {{ kaname_job_result.error | default('') }}"
+  when:
+    - kaname_start.json.job_id is defined
+    - kaname_job_result.status | default('') != 'completed'
