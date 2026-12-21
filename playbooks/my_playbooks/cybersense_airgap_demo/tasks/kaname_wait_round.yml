@@ -1,0 +1,12 @@
+---
+# One round of kaname_wait_pair.yml, then the next round only if still needed.
+- ansible.builtin.include_tasks: kaname_pair_round.yml
+
+- ansible.builtin.set_fact:
+    pair_round_n: "{{ pair_round_n | int + 1 }}"
+
+- name: Next round
+  ansible.builtin.include_tasks: kaname_wait_round.yml
+  when:
+    - (pair_status | default('')) not in pair_want
+    - pair_round_n | int < pair_rounds | default(240) | int
