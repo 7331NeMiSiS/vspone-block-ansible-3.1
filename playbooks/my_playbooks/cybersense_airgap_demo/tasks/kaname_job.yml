@@ -2,6 +2,8 @@
 # Start one Kaname job and wait for it to finish. Fails when the job fails.
 # In:  job_name, job_path (e.g. /snapshots/shadowimage/<id>/action), job_body (dict)
 #      job_wait_minutes (default 15)
+#      job_tolerate_failure (default false): a resync whose job Kaname stops waiting on
+#        while the array keeps copying; the pair wait that follows decides instead.
 # Out: kaname_job_result (the job document)
 - name: "{{ job_name }}: start"
   ansible.builtin.uri:
@@ -38,4 +40,11 @@
 - name: "{{ job_name }}: failed"
   ansible.builtin.fail:
     msg: "Kaname job {{ kaname_start.json.job_id }} {{ kaname_job_result.status }}: {{ kaname_job_result.error | default('') }}"
+  when:
+    - kaname_job_result.status != 'completed'
+    - not (job_tolerate_failure | default(false) | bool)
+
+- name: "{{ job_name }}: Kaname stopped waiting, the pair state decides"
+  ansible.builtin.debug:
+    msg: "{{ kaname_job_result.error | default('') }}"
   when: kaname_job_result.status != 'completed'

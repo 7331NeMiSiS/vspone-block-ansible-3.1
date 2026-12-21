@@ -45,6 +45,7 @@
       ansible.builtin.include_tasks: tasks/kaname_job.yml
       vars:
         job_name: ShadowImage resync
+        job_tolerate_failure: true
         job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
         job_body: "{{ si_key | combine({'action': 'resync', 'pair': si_pair}) }}"
     - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
@@ -63,6 +64,7 @@
       ansible.builtin.include_tasks: tasks/kaname_job.yml
       vars:
         job_name: TrueCopy resync
+        job_tolerate_failure: true
         job_path: /storage-api/replication/copy-pairs/resync
         job_body: "{{ ag_tc | combine({'device_id': dc2, 'doSwapSvol': false}) }}"
     - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
@@ -100,6 +102,7 @@
           ansible.builtin.include_tasks: tasks/kaname_job.yml
           vars:
             job_name: HUR resync to IRE
+            job_tolerate_failure: true
             job_path: /storage-api/replication/copy-pairs/resync
             job_body: "{{ ire_ur | combine({'device_id': dc1, 'doSwapSvol': false}) }}"
         - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
