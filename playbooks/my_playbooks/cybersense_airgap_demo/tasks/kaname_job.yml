@@ -1,0 +1,41 @@
+---
+# Start one Kaname job and wait for it to finish. Fails when the job fails.
+# In:  job_name, job_path (e.g. /snapshots/shadowimage/<id>/action), job_body (dict)
+#      job_wait_minutes (default 15)
+# Out: kaname_job_result (the job document)
+- name: "{{ job_name }}: start"
+  ansible.builtin.uri:
+    url: "{{ kaname_url }}{{ job_path }}"
+    method: POST
+    body_format: json
+    body: "{{ job_body }}"
+    headers: { Cookie: "{{ kaname_cookie }}" }
+    status_code: [200, 201, 202]
+    validate_certs: false
+  register: kaname_start
+
+- name: "{{ job_name }}: refused"
+  ansible.builtin.fail:
+    msg: "Kaname refused: {{ kaname_start.json.error | default(kaname_start.json) }}"
+  when: not (kaname_start.json.success | default(false) | bool) or kaname_start.json.job_id is not defined
+
+- name: "{{ job_name }}: wait"
+  ansible.builtin.uri:
+    url: "{{ kaname_url }}/jobs/{{ kaname_start.json.job_id }}"
+    headers: { Cookie: "{{ kaname_cookie }}" }
+    validate_certs: false
+  register: kaname_poll
+  until: >-
+    (kaname_poll.json.job | default(kaname_poll.json)).status | default('')
+    in ['completed', 'failed', 'error', 'cancelled', 'partial']
+  retries: "{{ ((job_wait_minutes | default(15) | int) * 6) | int }}"
+  delay: 10
+
+- name: "{{ job_name }}: result"
+  ansible.builtin.set_fact:
+    kaname_job_result: "{{ kaname_poll.json.job | default(kaname_poll.json) }}"
+
+- name: "{{ job_name }}: failed"
+  ansible.builtin.fail:
+    msg: "Kaname job {{ kaname_start.json.job_id }} {{ kaname_job_result.status }}: {{ kaname_job_result.error | default('') }}"
+  when: kaname_job_result.status != 'completed'

@@ -1,0 +1,129 @@
+---
+# CyberSense air-gap demo - ONE CYCLE (run on a schedule; never two at once).
+#
+#   Production  DC1-B28 825 --HUR--> DC2-B28 825 (DR)      [always replicating]
+#   Clone       DC2-B28 825 --ShadowImage--> 826
+#   Air gap     DC2-B28 826 --TrueCopy--> DC1-B28 827       CyberSense policy SQL-AirGap
+#   IRE         DC1-B28 827 --HUR--> DC2-B28 828            boot VM sqlire01 from it
+#
+#   1. Refresh the clone: ShadowImage resync, wait PAIR, split.
+#   2. Refresh the air gap: TrueCopy resync, wait PAIR, split (the air gap is then frozen).
+#   3. Scan: CyberSense takes its own Safe Snap of the air gap and scans it.
+#   4. Gate: only when the scan finished AND the policy has no pending alert
+#      (an alert raised now, or one nobody has cleared since an earlier incident).
+#   5. Clean: HUR resync to IRE, wait PAIR, split, then a Safe Snap on the IRE volume
+#      with the same retention, so IRE keeps the same clean recovery points.
+#      Not clean: IRE is left alone and keeps the last clean copy.
+#
+# Every array step is a Kaname Local job, so it shows on Kaname's Jobs page.
+# AAP credentials: "Kaname Local" (kaname_url/user/password) + "CyberSense Credentials".
+- name: Air-gap cycle
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  vars:
+    dc1: 6a757f0e9f64e97f3e52344a          # DC1-B28 841381 (Kaname device id)
+    dc2: 6a798f9d31542c75dfa98e16          # DC2-B28 841313
+    si_key: { copyGroupName: AGDEMO_SI, pvolDeviceGroupName: AGDEMO_SIP_, svolDeviceGroupName: AGDEMO_SIS_ }
+    si_pair: AGDEMO_SI_825
+    ag_tc: { copyGroupName: AGDEMO_AG_TC, copyPairName: AGDEMO_AG_TC-pair-826,
+             localDeviceGroupName: AGDEMO_AG_TCP_, remoteDeviceGroupName: AGDEMO_AG_TCS_,
+             remoteStorageDeviceId: A34000841381, replicationType: TC }
+    ire_ur: { copyGroupName: AGDEMO_IRE_UR, copyPairName: AGDEMO_IRE_UR-pair-827,
+              localDeviceGroupName: AGDEMO_IRE_URP_, remoteDeviceGroupName: AGDEMO_IRE_URS_,
+              remoteStorageDeviceId: A34000841313, replicationType: UR }
+    ire_ldev: 828
+    ire_snap_group: AGDEMO_IRE_SNAP
+    ire_retention_hours: 192                # 7 days + 1, as the CyberSense policy
+    cs_policy_name: SQL-AirGap
+    force_ire_sync: false                   # true = skip the gate (never for a demo)
+  tasks:
+    - ansible.builtin.include_tasks: tasks/kaname_login.yml
+
+    # ── 1. Clone ─────────────────────────────────────────────────────────────
+    - name: ShadowImage resync
+      ansible.builtin.include_tasks: tasks/kaname_job.yml
+      vars:
+        job_name: ShadowImage resync
+        job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
+        job_body: "{{ si_key | combine({'action': 'resync', 'pair': si_pair}) }}"
+    - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+      vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PAIR] }
+    - name: ShadowImage split
+      ansible.builtin.include_tasks: tasks/kaname_job.yml
+      vars:
+        job_name: ShadowImage split
+        job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
+        job_body: "{{ si_key | combine({'action': 'split', 'pair': si_pair}) }}"
+    - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+      vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PSUS] }
+
+    # ── 2. Air gap ───────────────────────────────────────────────────────────
+    - name: TrueCopy resync to the air gap
+      ansible.builtin.include_tasks: tasks/kaname_job.yml
+      vars:
+        job_name: TrueCopy resync
+        job_path: /storage-api/replication/copy-pairs/resync
+        job_body: "{{ ag_tc | combine({'device_id': dc2, 'doSwapSvol': false}) }}"
+    - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+      vars: { pair_kind: remote, pair_device: "{{ dc2 }}", pair_name: "{{ ag_tc.copyPairName }}", pair_want: [PAIR] }
+    - name: TrueCopy split (freeze the air gap)
+      ansible.builtin.include_tasks: tasks/kaname_job.yml
+      vars:
+        job_name: TrueCopy split
+        job_path: /storage-api/replication/copy-pairs/split
+        job_body: "{{ ag_tc | combine({'device_id': dc2, 'svolAccessMode': 'r', 'doPvolWriteProtect': false}) }}"
+    - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+      vars: { pair_kind: remote, pair_device: "{{ dc2 }}", pair_name: "{{ ag_tc.copyPairName }}", pair_want: [PSUS] }
+
+    # ── 3. Scan ──────────────────────────────────────────────────────────────
+    - name: Scan the air gap
+      ansible.builtin.include_tasks: ../cybersense_sql_demo/tasks/cs_run_policy.yml
+
+    # ── 4. Gate ──────────────────────────────────────────────────────────────
+    - name: Verdict
+      ansible.builtin.set_fact:
+        airgap_clean: >-
+          {{ cs_result.last_job_state == 'Done' and (cs_policy_alerts | length) == 0 }}
+    - name: Gate
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'CLEAN: sending this copy to IRE' if (airgap_clean | bool)
+             else 'NOT CLEAN (' ~ cs_result.last_job_state ~ ', ' ~ (cs_policy_alerts | length) ~
+                  ' pending alert(s)): IRE keeps the last clean copy' }}
+
+    # ── 5. IRE ───────────────────────────────────────────────────────────────
+    - name: Send the clean copy to IRE
+      when: (airgap_clean | bool) or (force_ire_sync | bool)
+      block:
+        - name: HUR resync to IRE
+          ansible.builtin.include_tasks: tasks/kaname_job.yml
+          vars:
+            job_name: HUR resync to IRE
+            job_path: /storage-api/replication/copy-pairs/resync
+            job_body: "{{ ire_ur | combine({'device_id': dc1, 'doSwapSvol': false}) }}"
+        - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+          vars: { pair_kind: remote, pair_device: "{{ dc1 }}", pair_name: "{{ ire_ur.copyPairName }}", pair_want: [PAIR] }
+        - name: HUR split (IRE writable for the recovery VM)
+          ansible.builtin.include_tasks: tasks/kaname_job.yml
+          vars:
+            job_name: HUR split
+            job_path: /storage-api/replication/copy-pairs/split
+            job_body: "{{ ire_ur | combine({'device_id': dc1, 'svolAccessMode': 'rw', 'doPvolWriteProtect': false}) }}"
+        - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+          vars: { pair_kind: remote, pair_device: "{{ dc1 }}", pair_name: "{{ ire_ur.copyPairName }}", pair_want: [PSUS] }
+        - name: Safe Snap on IRE
+          ansible.builtin.include_tasks: tasks/kaname_job.yml
+          vars:
+            job_name: Safe Snap on IRE
+            job_path: /snapshots/create-and-split
+            job_body:
+              device_id: "{{ dc2 }}"
+              ldevIds: ["{{ ire_ldev | int }}"]
+              poolId: 0
+              copyGroupName: "{{ ire_snap_group }}"
+              retentionPeriod: "{{ ire_retention_hours | int }}"
+
+    - name: Cycle result
+      ansible.builtin.debug:
+        msg: "{{ 'IRE updated and snapshotted' if (airgap_clean | bool) else 'IRE untouched' }}"

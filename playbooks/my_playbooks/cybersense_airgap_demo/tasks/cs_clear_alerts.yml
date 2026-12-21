@@ -1,0 +1,53 @@
+---
+# Clear the pending CyberSense alerts of ONE policy (cs_policy_name), nothing else.
+# This is the "release" after an incident: the next clean scan may update IRE again.
+- name: Log in to CyberSense
+  ansible.builtin.uri:
+    url: "https://{{ cs_host }}/ierest/v1/sessions"
+    method: POST
+    body_format: json
+    body: { user_name: "{{ cs_user }}", password: "{{ cs_password }}" }
+    validate_certs: false
+    status_code: [200, 201]
+  register: cs_login
+  no_log: true
+
+- name: Clear, always closing the session
+  block:
+    - name: Pending alerts
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/notifications?current_index&status=pending&howmany=500"
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+      register: cs_pending
+
+    - name: This policy's alerts
+      ansible.builtin.set_fact:
+        cs_clear_ids: >-
+          {{ (cs_pending.json.notifications | default(cs_pending.json))
+             | selectattr('policyname', 'defined') | selectattr('policyname', 'equalto', cs_policy_name)
+             | map(attribute='id') | map('int') | list }}
+
+    - name: Clear them
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/notifications"
+        method: PATCH
+        body_format: json
+        body: "{{ {'clear': 1, 'ids': cs_clear_ids} | to_json }}"
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+        status_code: [200, 204]
+      when: cs_clear_ids | length > 0
+      changed_when: true
+
+    - name: Cleared
+      ansible.builtin.debug:
+        msg: "Cleared {{ cs_clear_ids | length }} pending alert(s) of {{ cs_policy_name }}"
+  always:
+    - name: Log out of CyberSense
+      ansible.builtin.uri:
+        url: "https://{{ cs_host }}/ierest/v1/sessions/{{ cs_login.json.sessionid }}"
+        method: DELETE
+        headers: { sessionId: "{{ cs_login.json.sessionid }}" }
+        validate_certs: false
+        status_code: [200, 204, 404]

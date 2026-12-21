@@ -7,10 +7,13 @@ param(
   [string] $Server = '.',
   # Report a failing batch and go on with the next (used by show-sample.sql, where
   # a damaged page is the point: error 824 is severity 24 and drops the connection).
-  [switch] $ContinueOnError
+  [switch] $ContinueOnError,
+  # Run against another copy of the demo database (the air-gap demo uses its own name).
+  [string] $Database = ''
 )
 $ErrorActionPreference = 'Stop'
 $sql = Get-Content -Raw -Path $File
+if ($Database) { $sql = $sql.Replace('NorthbridgeBank', $Database) }
 foreach ($k in $Tokens.Keys) { $sql = $sql.Replace("__$($k)__", [string]$Tokens[$k]) }
 $batches = [regex]::Split($sql, '(?im)^\s*GO\s*$') | Where-Object { $_.Trim() }
 

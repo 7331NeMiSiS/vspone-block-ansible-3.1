@@ -1,0 +1,55 @@
+---
+# One round of kaname_wait_pair.yml: re-collect, read, set pair_status.
+- name: Re-collect remote pairs
+  ansible.builtin.uri:
+    url: "{{ kaname_url }}/api/scheduler/execute"
+    method: POST
+    body_format: json
+    body: { device_id: "{{ pair_device }}", api_function: "remote-copy/pairs/all_list" }
+    headers: { Cookie: "{{ kaname_cookie }}" }
+    validate_certs: false
+  when: pair_kind == 'remote'
+
+- name: Re-collect ShadowImage groups
+  ansible.builtin.uri:
+    url: "{{ kaname_url }}/snapshots/shadowimage/{{ pair_device }}/refresh"
+    method: POST
+    headers: { Cookie: "{{ kaname_cookie }}" }
+    status_code: [200, 202]
+    validate_certs: false
+  when: pair_kind == 'si'
+
+- name: Let the collection land
+  ansible.builtin.pause:
+    seconds: "{{ pair_delay | default(20) | int }}"
+
+- name: Read remote pairs
+  ansible.builtin.uri:
+    url: "{{ kaname_url }}/reporting-api/device/{{ pair_device }}/remote-copy-pairs"
+    headers: { Cookie: "{{ kaname_cookie }}" }
+    validate_certs: false
+  register: rp
+  when: pair_kind == 'remote'
+
+- name: Read ShadowImage groups
+  ansible.builtin.uri:
+    url: "{{ kaname_url }}/snapshots/shadowimage/{{ pair_device }}"
+    headers: { Cookie: "{{ kaname_cookie }}" }
+    validate_certs: false
+  register: sp
+  when: pair_kind == 'si'
+
+- name: Status now
+  ansible.builtin.set_fact:
+    pair_status: >-
+      {%- if pair_kind == 'remote' -%}
+      {{ ((rp.json.pairs.TC | default([])) + (rp.json.pairs.UR | default([])))
+         | selectattr('copyPairName', 'equalto', pair_name) | map(attribute='status') | first | default('') }}
+      {%- else -%}
+      {{ (sp.json.groups | default([])) | map(attribute='pairs') | flatten
+         | selectattr('copyPairName', 'equalto', pair_name) | map(attribute='status') | first | default('') }}
+      {%- endif -%}
+
+- name: Status
+  ansible.builtin.debug:
+    msg: "{{ pair_name }}: {{ pair_status }}"
