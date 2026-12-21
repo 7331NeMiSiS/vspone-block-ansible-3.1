@@ -2,10 +2,10 @@
 # Wait until a pair reaches a status, re-collecting through Kaname's Scheduler each
 # round (Kaname pages read collected data, so the collection is what we refresh).
 # In: pair_kind ('remote' or 'si'), pair_device, pair_name, pair_want (list of statuses),
-#     pair_rounds (default 40), pair_delay (seconds between rounds, default 20)
+#     pair_rounds (default 120, about 40 minutes: a first full copy is slow), pair_delay (seconds between rounds, default 20)
 - name: "Wait for {{ pair_name }} to be {{ pair_want | join('/') }}"
   ansible.builtin.include_tasks: kaname_pair_round.yml
-  loop: "{{ range(0, pair_rounds | default(40) | int) | list }}"
+  loop: "{{ range(0, pair_rounds | default(120) | int) | list }}"
   loop_control: { loop_var: pair_round, label: "round {{ pair_round }}" }
   when: (pair_status | default('')) not in pair_want
 
