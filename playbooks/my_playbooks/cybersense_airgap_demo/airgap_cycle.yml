@@ -47,35 +47,52 @@
     - ansible.builtin.include_tasks: tasks/kaname_login.yml
 
     # ── 1. Clone: in sync, then frozen ───────────────────────────────────────
-    - name: "1 Pick point-in-time: is the ShadowImage clone in sync?"
+    # A rerun that finds the air gap already copying (TrueCopy COPY/PAIR) must not
+    # touch the clone: TrueCopy is reading the frozen point in time from it.
+    - name: "1 Pick point-in-time: is the air gap already copying?"
       ansible.builtin.include_tasks: tasks/kaname_pair_round.yml
-      vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_delay: 10 }
+      vars: { pair_kind: remote, pair_device: "{{ dc2 }}", pair_name: "{{ ag_tc.copyPairName }}", pair_delay: 10 }
     - name: Remember it
       ansible.builtin.set_fact:
-        si_in_sync: "{{ pair_status in ['PAIR', 'COPY'] }}"
+        tc_copying: "{{ pair_status in ['COPY', 'PAIR'] }}"
         pair_status: ""
-    - name: "1 Pick point-in-time: catch-up resync (clone was split)"
-      when: not (si_in_sync | bool)
-      ansible.builtin.include_tasks: tasks/kaname_job.yml
-      vars:
-        job_name: ShadowImage resync
-        job_tolerate_failure: true
-        job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
-        job_body: "{{ si_key | combine({'action': 'resync', 'pair': si_pair}) }}"
-    - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
-      vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PAIR] }
-    - name: "1 Pick point-in-time: ShadowImage split (freeze the clone)"
-      ansible.builtin.include_tasks: tasks/kaname_job.yml
-      vars:
-        job_name: ShadowImage split
-        job_tolerate_failure: true
-        job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
-        job_body: "{{ si_key | combine({'action': 'split', 'pair': si_pair}) }}"
-    - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
-      vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PSUS] }
+    - name: "1 Pick point-in-time: air gap already copying, the clone stays frozen"
+      ansible.builtin.debug:
+        msg: "TrueCopy is already copying from the frozen clone: continuing with step 2"
+      when: tc_copying | bool
+    - name: "1 Pick point-in-time"
+      when: not (tc_copying | bool)
+      block:
+        - name: "1 Pick point-in-time: is the ShadowImage clone in sync?"
+          ansible.builtin.include_tasks: tasks/kaname_pair_round.yml
+          vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_delay: 10 }
+        - name: Remember it
+          ansible.builtin.set_fact:
+            si_in_sync: "{{ pair_status in ['PAIR', 'COPY'] }}"
+            pair_status: ""
+        - name: "1 Pick point-in-time: catch-up resync (clone was split)"
+          when: not (si_in_sync | bool)
+          ansible.builtin.include_tasks: tasks/kaname_job.yml
+          vars:
+            job_name: ShadowImage resync
+            job_tolerate_failure: true
+            job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
+            job_body: "{{ si_key | combine({'action': 'resync', 'pair': si_pair}) }}"
+        - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+          vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PAIR] }
+        - name: "1 Pick point-in-time: ShadowImage split (freeze the clone)"
+          ansible.builtin.include_tasks: tasks/kaname_job.yml
+          vars:
+            job_name: ShadowImage split
+            job_tolerate_failure: true
+            job_path: "/snapshots/shadowimage/{{ dc2 }}/action"
+            job_body: "{{ si_key | combine({'action': 'split', 'pair': si_pair}) }}"
+        - ansible.builtin.include_tasks: tasks/kaname_wait_pair.yml
+          vars: { pair_kind: si, pair_device: "{{ dc2 }}", pair_name: "{{ si_pair }}", pair_want: [PSUS] }
 
     # ── 2. Air gap ───────────────────────────────────────────────────────────
     - name: "2 Replicate to air gap: TrueCopy resync"
+      when: not (tc_copying | bool)
       ansible.builtin.include_tasks: tasks/kaname_job.yml
       vars:
         job_name: TrueCopy resync

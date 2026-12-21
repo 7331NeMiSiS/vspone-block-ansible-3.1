@@ -44,10 +44,11 @@
     pair_status: >-
       {%- if pair_kind == 'remote' -%}
       {{ ((rp.json.pairs.TC | default([])) + (rp.json.pairs.UR | default([])))
-         | selectattr('copyPairName', 'equalto', pair_name) | map(attribute='status') | first | default('') }}
+         | selectattr('copyPairName', 'defined') | selectattr('copyPairName', 'equalto', pair_name)
+         | map(attribute='status') | first | default('') }}
       {%- else -%}
-      {{ (sp.json.groups | default([])) | map(attribute='pairs') | flatten
-         | selectattr('copyPairName', 'equalto', pair_name) | map(attribute='status') | first | default('') }}
+      {{ (sp.json.groups | default([])) | selectattr('pairs', 'defined') | map(attribute='pairs') | flatten
+         | selectattr('copyPairName', 'defined') | selectattr('copyPairName', 'equalto', pair_name) | map(attribute='status') | first | default('') }}
       {%- endif -%}
 
 - name: Status
