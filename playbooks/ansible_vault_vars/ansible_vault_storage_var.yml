@@ -4,10 +4,10 @@ primary_storage_serial: 840130       # Example: 810018
 storage_serial: 840130       # Example: 810018
 storage_address: 192.168.180.     # Example: storage1.company.com or sds1.company.com or 10.10.10.10
 vault_storage_username: maintenance
-vault_storage_secret: raid-maintenance
+vault_storage_secret: YOUR_ARRAY_PASSWORD
 
 
 secondary_storage_serial:  840183
 secondary_storage_address: 192.168.183.85 # Example: storage1.company.com or sds1.company.com or 10.10.10.10
 vault_secondary_storage_username: maintenance
-vault_secondary_storage_secret: raid-maintenance
+vault_secondary_storage_secret: YOUR_ARRAY_PASSWORD

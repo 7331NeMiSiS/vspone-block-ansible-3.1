@@ -6,7 +6,7 @@
     # Default values - can be overridden
     array_ip: "192.168.183.25"
     username: "maintenance"
-    password: "raid-maintenance"
+    password: "YOUR_ARRAY_PASSWORD"
     server_nickname: "ansible-server"
     os_type: "VMware"
     protocol: "iSCSI"

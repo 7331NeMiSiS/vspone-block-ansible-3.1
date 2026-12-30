@@ -21,12 +21,12 @@
     connection_info:
       address: "192.168.181.133"
       username: "maintenance"
-      password: "raid-maintenance"
+      password: "YOUR_ARRAY_PASSWORD"
 
     secondary_connection_info:
       address: "192.168.180.133"
       username: "maintenance"
-      password: "raid-maintenance"
+      password: "YOUR_ARRAY_PASSWORD"
 
     # ── Pair definitions ─────────────────────────────────────────
     tc_pairs:

@@ -6,12 +6,12 @@
     # Storage Array Configuration
     array_ip: "127.0.0.1"
     array_user: "maintenance"
-    array_password: "raid-maintenance"
+    array_password: "YOUR_ARRAY_PASSWORD"
     
     # InfluxDB Configuration
     influxdb_url: "http://your-influxdb-server:8086"
     influxdb_org: "your-org"
-    influxdb_token: "xxxxxxxxx"
+    influxdb_token: "YOUR_INFLUXDB_TOKEN"
     influxdb_bucket: "analyzer"
     
     # Thresholds
